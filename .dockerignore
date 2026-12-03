@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.example
+secrets/
+backups/
+tests/
+scripts/
+monitor/
+README.md
+.deploy-atual-*

@@ -1,0 +1,38 @@
+
+name: CI - Testes e Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Executar testes unitarios
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validar sintaxe do Docker Compose
+        run: |
+          cp .env.example .env
+          mkdir -p secrets
+          printf 'ci_dummy_root' > secrets/mysql_root.txt
+          printf 'ci_dummy_pass' > secrets/mysql_password.txt
+          docker compose -f compose.yaml config -q
+          APP_IMAGE=nginx:alpine APP_PORT=8090 docker compose -f compose.deploy.yaml config -q
+
+      - name: Build e Smoke Test da imagem
+        run: |
+          VERSAO=$(cat VERSION | tr -d '[:space:]')
+          docker build -t "techsolutions-ci:${VERSAO}" .
+          bash scripts/testar_imagem.sh "techsolutions-ci:${VERSAO}" "${VERSAO}"

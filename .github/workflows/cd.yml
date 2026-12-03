@@ -1,0 +1,76 @@
+
+name: CD - Publicacao e Implantacao
+
+on:
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: "Ambiente de destino (hml ou prod)"
+        required: true
+        default: "hml"
+        type: choice
+        options:
+          - hml
+          - prod
+      imagem_digest:
+        description: "Digest ja aprovado (preencher apenas ao promover para prod)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build_e_publicar:
+    if: github.event.inputs.ambiente == 'hml'
+    runs-on: ubuntu-latest
+    outputs:
+      imagem_ref: ${{ steps.publicar.outputs.imagem_ref }}
+      versao: ${{ steps.publicar.outputs.versao }}
+    steps:
+      - name: Checkout do codigo
+        uses: actions/checkout@v4
+
+      - name: Testes unitarios
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Login no Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build, Smoke Test e Push
+        id: publicar
+        run: |
+          VERSAO=$(cat VERSION | tr -d '[:space:]')
+          IMAGEM="docker.io/${{ secrets.DOCKERHUB_USERNAME }}/techsolutions"
+          docker build -t "${IMAGEM}:${VERSAO}" .
+          bash scripts/testar_imagem.sh "${IMAGEM}:${VERSAO}" "${VERSAO}"
+          docker push "${IMAGEM}:${VERSAO}"
+          DIGEST=$(docker image inspect "${IMAGEM}:${VERSAO}" --format '{{index .RepoDigests 0}}')
+          echo "imagem_ref=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "versao=${VERSAO}" >> "$GITHUB_OUTPUT"
+
+  deploy_hml:
+    needs: build_e_publicar
+    if: github.event.inputs.ambiente == 'hml'
+    runs-on: [self-hosted, cd-lab]
+    environment: hml
+    steps:
+      - name: Checkout para scripts
+        uses: actions/checkout@v4
+
+      - name: Implantar em HML por digest
+        run: bash scripts/deploy.sh hml "${{ needs.build_e_publicar.outputs.imagem_ref }}" "${{ needs.build_e_publicar.outputs.versao }}"
+
+  promover_prod:
+    if: github.event.inputs.ambiente == 'prod'
+    runs-on: [self-hosted, cd-lab]
+    environment: prod
+    steps:
+      - name: Checkout para scripts
+        uses: actions/checkout@v4
+
+      - name: Promover digest aprovado para PROD sem rebuild
+        run: |
+          VERSAO=$(cat VERSION | tr -d '[:space:]')
+          bash scripts/deploy.sh prod "${{ github.event.inputs.imagem_digest }}" "${VERSAO}"
